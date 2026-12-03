@@ -1600,15 +1600,18 @@ int main(int argc, char **argv) {
       inverse = 1;
     else if (!strcmp(argv[i], "-video") && i+1<argc)
       video_mode=argv[++i];
+    else if (!strcmp(argv[i], "-https-relay") && i+1<argc)
+      ew_set_https_relay(argv[++i]);
     else if (!strcmp(argv[i], "-noimages"))
       load_images = 0;
     else if (!strcmp(argv[i], "-help") || !strcmp(argv[i], "--help")) {
       puts(EW_APP_NAME " " EW_VERSION "\n"
 #ifdef ELKSWEB_NANOX
-           "Usage: webnx [-video nanox|pc98] [-invert] [-noimages] [http://URL or file]\n"
+           "Usage: webnx [-video nanox|pc98] [-invert] [-noimages] [URL or file]\n"
 #else
-           "Usage: elksweb [-video cga|ega|vga|vga-mono|tandy|pcjr] [-invert] [-noimages] [http://URL or file]\n"
+           "Usage: elksweb [-video cga|ega|vga|vga-mono|tandy|pcjr] [-invert] [-noimages] [URL or file]\n"
 #endif
+           "-https-relay http://HOST/https/ enables HTTPS via a trusted relay\n"
            "Ctrl-L address  Ctrl-R reload  Ctrl-D redraw  Ctrl-G help\n"
            "Ctrl-V invert/dark  Ctrl-T bars  Ctrl-B/F back/forward\n"
            "Tab/Ctrl-N next  Shift-Tab/Ctrl-W previous  Enter activate\n"

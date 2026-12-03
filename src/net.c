@@ -90,6 +90,119 @@ static int ci_prefix(const char *a, const char *b) {
       return 0;
   return 1;
 }
+/* Optional HTTP relay. The effective address stays on the relay so its
+ * rewritten links, image paths, redirects, history and reload work normally. */
+static const char *https_relay_option;
+
+void ew_set_https_relay(const char *value) {
+  https_relay_option = value;
+}
+
+static const char *https_relay(void) {
+  return https_relay_option ? https_relay_option : getenv("WEBNX_HTTPS_RELAY");
+}
+
+/* Validate the HTTP service address, then return the insertion point.
+ * A trailing / accepts host/path (elksTV); a final {url} accepts a %HH URL. */
+static unsigned relay_prefix(const char *relay, int *encoded) {
+  const char *slash, *p, *slot;
+  unsigned n;
+  if (!relay || !ci_prefix(relay, "http://"))
+    return 0;
+  slash = strchr(relay + 7, '/');
+  if (!slash || slash == relay + 7)
+    return 0;
+  p = relay + 7;
+  while (p < slash && (isalnum((unsigned char)*p) || *p == '.' ||
+                      *p == '-' || *p == '_'))
+    p++;
+  if (p == relay + 7)
+    return 0;
+  if (p < slash && *p == ':') {
+    char *end;
+    unsigned long port;
+    if (!isdigit((unsigned char)p[1])) return 0;
+    errno = 0;
+    port = strtoul(p + 1, &end, 10);
+    if (errno || !port || port > 65535UL || end != slash) return 0;
+    p = end;
+  }
+  if (p != slash) return 0;
+
+  slot = strchr(slash, '{');
+  *encoded = slot != NULL;
+  if (slot && strcmp(slot, "{url}")) return 0;
+  if (!slot) {
+    slot = slash + strlen(slash);
+    if (slot[-1] != '/' || strchr(slash, '?')) return 0;
+  } else if (!memchr(slash, '?', slot - slash) || slot[-1] != '=') {
+    return 0;
+  }
+  for (p = slash; p < slot; ++p)
+    if ((unsigned char)*p <= ' ' || (unsigned char)*p >= 127 ||
+        *p == '#' || *p == '}' || *p == '\\')
+      return 0;
+  n = slot - relay;
+  return n < EW_URL ? n : 0;
+}
+
+static int relay_url(const char *relay, const char *url, char *out,
+                     unsigned cap) {
+  static const char hex[] = "0123456789ABCDEF";
+  const char *host = url + 8, *suffix, *p;
+  unsigned n, c;
+  int encoded;
+  if (!relay || !*relay)
+    return fail("HTTPS needs a relay: set -https-relay");
+  n = relay_prefix(relay, &encoded);
+  if (!n || n >= cap)
+    return fail("Invalid HTTPS relay: use http://HOST/path/");
+  suffix = host + strcspn(host, "/?#");
+  if (suffix == host || memchr(host, '@', suffix - host))
+    return fail("Invalid HTTPS host or credentials in URL");
+  for (p = url; *p; ++p)
+    if ((unsigned char)*p <= ' ' || (unsigned char)*p >= 127 || *p == '\\')
+      return fail("Invalid character in HTTPS URL");
+  memcpy(out, relay, n);
+  if (!encoded) {
+    unsigned host_len = suffix - host;
+    if (n + host_len + 1 >= cap)
+      return fail("HTTPS relay address too long");
+    memcpy(out + n, host, host_len);
+    n += host_len;
+    if (*suffix != '/') out[n++] = '/';
+    p = suffix;
+  } else p = url;
+  for (; *p && *p != '#'; ++p) {
+    c = (unsigned char)*p;
+    if (encoded && !isalnum(c) && !strchr("-._~", c)) {
+      if (n + 3 >= cap) return fail("HTTPS relay address too long");
+      out[n++] = '%';
+      out[n++] = hex[c >> 4];
+      out[n++] = hex[c & 15];
+    } else {
+      if (n + 1 >= cap) return fail("HTTPS relay address too long");
+      out[n++] = c;
+    }
+  }
+  if (strlen(p) >= cap - n) return fail("HTTPS relay address too long");
+  strcpy(out + n, p);
+  return 0;
+}
+
+static int is_relay_url(const char *url, const char *relay) {
+  int encoded;
+  unsigned n = relay_prefix(relay, &encoded), authority;
+  if (!n) return 0;
+  authority = strchr(relay + 7, '/') - relay;
+  n -= authority;
+  while (authority--)
+    if (tolower((unsigned char)*url++) != tolower((unsigned char)*relay++))
+      return 0;
+  /* Bypass a separate HTTP proxy only for the configured relay route. */
+  return !strncmp(url, relay, n);
+}
+
 static int media_is(const char *value, const char *type) {
   unsigned n = strlen(type);
   return ci_prefix(value, type) &&
@@ -315,7 +428,7 @@ static int32_t request(const char *url, char EW_FAR *out, uint32_t cap, char *lo
   if (!path[0])
     strcpy(path, "/");
   strcpy(target, path);
-  proxy = getenv("HTTP_PROXY");
+  proxy = is_relay_url(url, https_relay()) ? NULL : getenv("HTTP_PROXY");
   if (proxy && *proxy) {
     if (ci_prefix(proxy, "http://"))
       proxy += 7;
@@ -504,6 +617,17 @@ static int32_t fetch(const char *url, char EW_FAR *out, uint32_t cap, char *fina
   }
   strcpy(current, url);
   while (1) {
+    if (ci_prefix(current, "https://")) {
+      if (post) {
+        result = fail("HTTPS relay supports browsing, not POST");
+        break;
+      }
+      if (relay_url(https_relay(), current, next, sizeof(next))) {
+        result = -1;
+        break;
+      }
+      strcpy(current, next);
+    }
     if (!ew_url_scheme(current) || ci_prefix(current, "file:")) {
       path = current;
       if (ci_prefix(path, "file://"))
@@ -565,6 +689,10 @@ static int32_t fetch(const char *url, char EW_FAR *out, uint32_t cap, char *fina
       fclose(f);
       if (terminate_output(out, n)) break;
       result = n;
+      break;
+    }
+    if (post && is_relay_url(current, https_relay())) {
+      result = fail("HTTPS relay supports browsing, not POST");
       break;
     }
     result = request(current, out, cap, location, sizeof(location), post);

@@ -106,6 +106,60 @@ class RepaintRegions(unittest.TestCase):
                 self.lib.qa_repaint_bad_address((prefix+page.name).encode())
                 self.assertNotIn(b'http://',self.lib.qa_address_value())
                 self.assertEqual(self.lib.qa_address_status(),b'')
+    def test_typed_https_uses_elkstv_route_and_follows_rewritten_link(self):
+        self.prepare()
+        server=OneHTTP([b'HTTP/1.0 302 Found\r\nLocation: /https/example.org/final?x=1\r\n\r\n',
+                        b'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n'
+                        b'<title>Through the relay</title><a href="/https/example.org/next">Next</a>',
+                        b'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n'
+                        b'<title>Next</title>Works'])
+        self.addCleanup(server.close)
+        from unittest.mock import patch
+        with patch.dict(os.environ, WEBNX_HTTPS_RELAY=server.url+'/https/',
+                        HTTP_PROXY='127.0.0.1:1'):
+            self.lib.qa_repaint_bad_address(b'https://example.org?before=1#top')
+            self.assertEqual(self.lib.qa_current_url(),
+                             (server.url+'/https/example.org/final?x=1').encode())
+            self.lib.qa_focus_step(1)
+            self.lib.qa_repaint_key(13)
+        self.assertEqual(self.lib.qa_current_url(),
+                         (server.url+'/https/example.org/next').encode())
+        self.assertEqual([r.split(b'\r\n',1)[0] for r in server.requests],[
+            b'GET /https/example.org/?before=1 HTTP/1.0',
+            b'GET /https/example.org/final?x=1 HTTP/1.0',
+            b'GET /https/example.org/next HTTP/1.0'])
+        self.assertIn(('Host: '+server.url[7:]).encode(),server.requests[0])
+
+    def test_typed_https_supports_encoded_relay_and_leaves_http_direct(self):
+        from unittest.mock import patch
+        self.prepare()
+        page=b'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\nOK'
+        server=OneHTTP([page,page])
+        self.addCleanup(server.close)
+        with patch.dict(os.environ, WEBNX_HTTPS_RELAY=server.url+'/fetch?uri={url}'):
+            self.lib.qa_repaint_bad_address(b'https://example.org/a%20b?x=1&y=2#never-send')
+            self.lib.qa_repaint_bad_address((server.url+'/ordinary?x=1').encode())
+        self.assertEqual([r.split(b'\r\n',1)[0] for r in server.requests],[
+            b'GET /fetch?uri=https%3A%2F%2Fexample.org%2Fa%2520b%3Fx%3D1%26y%3D2 HTTP/1.0',
+            b'GET /ordinary?x=1 HTTP/1.0'])
+
+    def test_https_relay_rejects_invalid_configuration_credentials_and_overflow(self):
+        from unittest.mock import patch
+        for relay, url, message in (
+            ('','https://example.org/',b'HTTPS needs a relay'),
+            ('https://127.0.0.1/https/','https://example.org/',b'Invalid HTTPS relay'),
+            ('http://127.0.0.1:65536/https/','https://example.org/',b'Invalid HTTPS relay'),
+            ('http://127.0.0.1/https/','https://user@example.org/',b'credentials'),
+            ('http://127.0.0.1/https/', 'https://example.org/'+('a'*745),b'address too long'),
+        ):
+            with self.subTest(relay=relay, url=url[:70]):
+                self.prepare()
+                origin=self.lib.qa_current_url()
+                with patch.dict(os.environ, WEBNX_HTTPS_RELAY=relay):
+                    self.lib.qa_repaint_bad_address(url.encode())
+                self.assertIn(message,self.lib.qa_address_status())
+                self.assertEqual(self.lib.qa_current_url(),origin)
+
     def test_address_bar_prefix_bounds_and_empty_input(self):
         self.prepare()
         value=b'x'*761

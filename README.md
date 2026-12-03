@@ -122,12 +122,36 @@ Tandy/PCjr colour mode needs the matching [Tandy kernel](https://github.com/astr
 
 ## Limitations
 
-- HTTP only; no native TLS, CSS or JavaScript. `HTTP_PROXY` is supported, but HTTPS conversion requires an external service and is not provided here.
+- No native TLS, CSS or JavaScript. `HTTP_PROXY` handles ordinary HTTP; an optional [HTTPS relay](#https-through-a-relay) can open HTTPS URLs.
 - Graphics adapter detection is conservative: unsupported or unrecognized modes are rejected. EGA image aspect correction is approximate, and displayed images retain a 200-row limit in every mode.
 - Large or complex pages can exceed fixed layout limits. HTML source is capped at 120 KB; layout at 24 KB of text, 1,024 runs and 256 links.
 - Some accented characters are transliterated rather than rendered faithfully.
 - Form fields retain at most 79 UTF-8 bytes; textarea editing is single-line. HTML `maxlength` and `size` semantics are not fully implemented. Form support does not imply modern HTML standards compliance.
 - No claim of complete MicroWeb parity or physical 8088 certification. Further beta testing and feature enhancements are ongoing.
+
+## HTTPS through a relay
+
+Start an HTTPS bridge on a trusted computer on your LAN. With
+[elksTV](https://github.com/astrobleem/reel16/tree/main/elkstv), enable the
+bridge and allow the site you want to visit. Point WebNX at its HTTPS mount:
+
+```sh
+webnx -https-relay http://192.168.1.50:8086/https/
+```
+
+Use your relay's actual address. Then press **Ctrl+L** and enter a normal
+`https://example.org/` address. WebNX loads it as
+`http://192.168.1.50:8086/https/example.org/`, so links rewritten by the relay
+also work. A different relay can use the same path-prefix convention (ending
+in `/`) or a percent-encoded URL parameter, for example
+`'http://192.168.1.50:8080/fetch?url={url}'`. Set and export
+`WEBNX_HTTPS_RELAY` instead if you want it in your shell startup; an explicit
+`-https-relay` overrides it.
+
+Relay configuration is optional, does not enable HTTPS on the server, and does
+not change ordinary HTTP navigation. This is for reading, not sign-ins: the
+browser-to-relay connection is **plain HTTP**, and HTTPS form POST is not
+supported.
 
 ## Future enhancements
 

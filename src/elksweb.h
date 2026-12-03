@@ -128,6 +128,7 @@ void ew_image_draw(const struct ew_run EW_FAR *run, int x, int y, int top, int b
 void ew_parse(const char EW_FAR *html, const char *base);
 int ew_resolve_url(const char *base, const char *ref, char *out, unsigned size);
 int ew_host_is_ipv4(const char *host);
+void ew_set_https_relay(const char *value);
 int32_t ew_fetch(const char *url, char EW_FAR *out, unsigned cap, char *final_url,
              char *error, unsigned errorcap, const char *post);
 int ew_form_url(unsigned link, char *url, unsigned cap, char *post,
